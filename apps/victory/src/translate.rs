@@ -152,11 +152,35 @@ struct Checks {
     host: Option<(Host, emit::HostShader)>,
 }
 
+/// Applies explicit DX12 host translation overrides from the environment:
+/// `VICTORY_VIEW_LIMIT`, both `VICTORY_HOST_WAVE` and `VICTORY_HOST_MAX_WAVE`,
+/// and `VICTORY_HOST_RDNA`. Shared by `translate`, `translate --warm`, and
+/// `shaders` so all translation paths agree on the host target.
+pub(crate) fn apply_host_overrides() {
+    // `VICTORY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped.
+    if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+    {
+        victory_shader::emit::set_view_heap_limit(n);
+    }
+    // `VICTORY_HOST_MAX_WAVE` / `VICTORY_HOST_WAVE`: translate as for a host whose waves
+    // have at most this many lanes (e.g. 32 on NVIDIA, 64 on AMD).
+    if let Some(n) = victory_shader::emit::host_wave_override() {
+        victory_shader::emit::set_host_max_wave(n);
+    }
+    // `VICTORY_HOST_RDNA=1`: as for an AMD RDNA card (`VICTORY_RDNA_FLOAT`).
+    if let Some(on) = victory_shader::emit::host_rdna_override() {
+        victory_shader::emit::set_host_rdna(on);
+    }
+}
+
 /// `translate --warm <file>`: the containers whose hash the file names are
 /// translated into the run's shader cache, on `jobs` threads; nothing is
 /// made on the GPU. A run of the title then finds them there instead of
 /// translating each at its first use.
 pub fn warm(paths: Vec<PathBuf>, file: &Path, jobs: Option<usize>) -> Result<()> {
+    apply_host_overrides();
     // `--warm all`: every container found, whatever its hash.
     let all = file.as_os_str() == "all";
     let mut wanted: HashSet<String> = HashSet::new();
@@ -245,13 +269,7 @@ pub fn run(
         victory_core::ensure_outside_repo(Path::new(&dir))?;
     }
     let paths = crate::default_paths(paths)?;
-    // `VICTORY_HOST_MAX_WAVE=32`: translate as for a host whose waves have
-    // at most 32 lanes (as the runtime does on such a card).
-    if let Some(n) = std::env::var("VICTORY_HOST_MAX_WAVE").ok().and_then(|v| v.parse().ok()) {
-        victory_shader::emit::set_host_max_wave(n);
-    }
-    // `VICTORY_HOST_RDNA=1`: as for an AMD RDNA card (`VICTORY_RDNA_FLOAT`).
-    victory_shader::emit::set_host_rdna(std::env::var_os("VICTORY_HOST_RDNA").is_some_and(|v| v == "1"));
+    apply_host_overrides();
     let dll = validate.then(Validator::default_path).flatten();
     if validate {
         Validator::load(dll.as_deref()).map_err(anyhow::Error::msg)?;
@@ -395,6 +413,7 @@ pub fn run(
 
 /// Every shader found into the cache runs translate from.
 pub fn precompile(paths: Vec<PathBuf>, jobs: Option<usize>, list: Option<PathBuf>) -> Result<()> {
+    apply_host_overrides();
     let cfg = victory_core::Config::load()?;
     victory_hle::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);
     let paths = crate::default_paths(paths)?;

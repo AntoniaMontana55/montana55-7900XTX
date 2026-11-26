@@ -118,7 +118,9 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
 pub use sampler::StaticSampler;
-pub use lower::{host_settings, set_host_max_wave, set_host_rdna};
+pub use lower::{
+    host_rdna_override, host_settings, host_wave_override, set_host_max_wave, set_host_rdna,
+};
 pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
@@ -3072,5 +3074,21 @@ mod barycentric_tests {
         let [e0, e1] = exp_mrt0(4);
         let words = [0xC812_0000, e0, e1, S_ENDPGM];
         assert!(pixel(&words, PERSP_CENTER).is_err());
+    }
+
+    #[test]
+    fn host_wave_and_rdna_overrides_honor_both_names() {
+        assert_eq!(lower::parse_host_wave_override(None, None), None);
+        assert_eq!(lower::parse_host_wave_override(Some("32"), None), Some(32));
+        assert_eq!(lower::parse_host_wave_override(None, Some(" 32 ")), Some(32));
+        assert_eq!(lower::parse_host_wave_override(Some("64"), Some("32")), Some(64));
+        assert_eq!(lower::parse_host_wave_override(Some("0"), Some("32")), Some(32));
+        assert_eq!(lower::parse_host_wave_override(Some("bad"), Some("64")), Some(64));
+        assert_eq!(lower::parse_host_rdna_override(None), None);
+        assert_eq!(lower::parse_host_rdna_override(Some("1")), Some(true));
+        assert_eq!(lower::parse_host_rdna_override(Some("true")), Some(true));
+        assert_eq!(lower::parse_host_rdna_override(Some("0")), Some(false));
+        assert_eq!(lower::parse_host_rdna_override(Some("false")), Some(false));
+        assert_eq!(lower::parse_host_rdna_override(Some("maybe")), None);
     }
 }

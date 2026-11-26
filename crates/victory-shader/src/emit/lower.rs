@@ -1036,6 +1036,41 @@ pub fn set_host_max_wave(lanes: u32) {
     HOST_MAX_WAVE.store(lanes, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Parses an explicit host wave-lane override from `VICTORY_HOST_MAX_WAVE` or
+/// `VICTORY_HOST_WAVE` (positive integer; `VICTORY_HOST_MAX_WAVE` wins when
+/// both are set). Pure, for testing.
+pub(super) fn parse_host_wave_override(max_wave: Option<&str>, wave: Option<&str>) -> Option<u32> {
+    let parse = |raw: Option<&str>| {
+        raw.and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&n| n > 0)
+    };
+    parse(max_wave).or_else(|| parse(wave))
+}
+
+/// Explicit host wave-lane override from the environment: honors both
+/// `VICTORY_HOST_MAX_WAVE` and `VICTORY_HOST_WAVE`.
+pub fn host_wave_override() -> Option<u32> {
+    parse_host_wave_override(
+        std::env::var("VICTORY_HOST_MAX_WAVE").ok().as_deref(),
+        std::env::var("VICTORY_HOST_WAVE").ok().as_deref(),
+    )
+}
+
+/// Parses an explicit `VICTORY_HOST_RDNA` override (`1`/`true` or `0`/`false`).
+/// Pure, for testing.
+pub(super) fn parse_host_rdna_override(value: Option<&str>) -> Option<bool> {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "true") => Some(true),
+        Some("0" | "false") => Some(false),
+        _ => None,
+    }
+}
+
+/// Explicit AMD RDNA host override from `VICTORY_HOST_RDNA` (`1`/`0`).
+pub fn host_rdna_override() -> Option<bool> {
+    parse_host_rdna_override(std::env::var("VICTORY_HOST_RDNA").ok().as_deref())
+}
+
 thread_local! {
     /// See [`take_needs`].
     static NEEDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };

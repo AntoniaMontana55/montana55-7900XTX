@@ -1437,45 +1437,56 @@ pub(crate) fn alias_of(this: This) -> Option<This> {
     if !r.host.placed.load(Relaxed) || !fills(&r.desc) || !one(&r.desc) {
         return None;
     }
-    // Under the table's lock: a texture leaves it before it is freed.
-    let targets = TARGETS_AT.lock().unwrap_or_else(|e| e.into_inner());
-    let other = *targets.get(&(r.data() as u64))? as This;
-    let o = resource(other);
-    const DEPTH: u32 = 0x2;
-    let same = one(&o.desc)
-        && o.desc.dimension == r.desc.dimension
-        && o.desc.width == r.desc.width
-        && o.desc.height == r.desc.height
-        && o.desc.mip_levels == r.desc.mip_levels
-        && o.desc.depth_or_array_size == r.desc.depth_or_array_size
-        && o.desc.flags & DEPTH == 0
-        && target_format(o.desc.format) == o.desc.format
-        && element(o.desc.format).is_some_and(|e| e.1 == 1 && Some(e) == element(r.desc.format));
-    if !same && r.desc.sample_count <= 1 {
-        // What shaders wrote there is on the card in the other texture; this
-        // one is filled from title memory, which they never reached. Each
-        // kind of pair is said once.
-        static SAID: std::sync::Mutex<std::collections::BTreeSet<[u32; 6]>> =
-            std::sync::Mutex::new(std::collections::BTreeSet::new());
-        let pair = [
-            r.desc.width as u32,
-            r.desc.height,
-            r.desc.format,
-            o.desc.width as u32,
-            o.desc.height,
-            o.desc.format,
-        ];
-        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-        if said.len() < 64 && said.insert(pair) {
-            tracing::warn!(
-                view = ?this,
-                texture = ?other,
-                "a placed texture lies where a texture the host writes does, and is not like it (width, height, format of each): {pair:?}, levels {} and {}, layers {} and {}",
-                r.desc.mip_levels, o.desc.mip_levels, r.desc.depth_or_array_size, o.desc.depth_or_array_size
-            );
+    let check = |other: This| -> Option<This> {
+        if other.is_null() || other == this {
+            return None;
         }
-    }
-    same.then_some(other)
+        let o = resource(other);
+        const DEPTH: u32 = 0x2;
+        let same = one(&o.desc)
+            && o.desc.dimension == r.desc.dimension
+            && o.desc.width == r.desc.width
+            && o.desc.height == r.desc.height
+            && o.desc.mip_levels == r.desc.mip_levels
+            && o.desc.depth_or_array_size == r.desc.depth_or_array_size
+            && o.desc.flags & DEPTH == 0
+            && target_format(o.desc.format) == o.desc.format
+            && element(o.desc.format).is_some_and(|e| {
+                (e.1 == 1 || o.desc.format == r.desc.format) && Some(e) == element(r.desc.format)
+            });
+        if !same && r.desc.sample_count <= 1 {
+            // What shaders wrote there is on the card in the other texture; this
+            // one is filled from title memory, which they never reached. Each
+            // kind of pair is said once.
+            static SAID: std::sync::Mutex<std::collections::BTreeSet<[u32; 6]>> =
+                std::sync::Mutex::new(std::collections::BTreeSet::new());
+            let pair = [
+                r.desc.width as u32,
+                r.desc.height,
+                r.desc.format,
+                o.desc.width as u32,
+                o.desc.height,
+                o.desc.format,
+            ];
+            let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+            if said.len() < 64 && said.insert(pair) {
+                tracing::warn!(
+                    view = ?this,
+                    texture = ?other,
+                    "a placed texture lies where a texture the host writes does, and is not like it (width, height, format of each): {pair:?}, levels {} and {}, layers {} and {}",
+                    r.desc.mip_levels, o.desc.mip_levels, r.desc.depth_or_array_size, o.desc.depth_or_array_size
+                );
+            }
+        }
+        same.then_some(other)
+    };
+    let at = r.data() as u64;
+    // Under each table's lock: a texture leaves it before it is freed.
+    let from_target = {
+        let targets = TARGETS_AT.lock().unwrap_or_else(|e| e.into_inner());
+        targets.get(&at).copied().and_then(|other| check(other as This))
+    };
+    from_target.or_else(|| crate::texture::with_host_written_at(at, check).flatten())
 }
 
 /// Whether host copies are made on first use. On by default;

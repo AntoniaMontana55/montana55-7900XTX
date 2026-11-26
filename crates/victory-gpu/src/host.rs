@@ -934,11 +934,20 @@ fn create() -> windows::core::Result<Host> {
             .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, (&raw mut o1).cast(), size_of_val(&o1) as u32)
             .is_ok()
         {
-            tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host wave lanes");
-            victory_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
+            let max_wave = victory_shader::emit::host_wave_override().unwrap_or(o1.WaveLaneCountMax);
             // (RDNA has waves of 32 and 64, the vendor's older cards of 64 alone.)
             let amd = crate::indirect::amd(&device);
-            victory_shader::emit::set_host_rdna(amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64);
+            let rdna = victory_shader::emit::host_rdna_override()
+                .unwrap_or(amd && o1.WaveLaneCountMin == 32 && o1.WaveLaneCountMax == 64);
+            tracing::info!(
+                min = o1.WaveLaneCountMin,
+                max = o1.WaveLaneCountMax,
+                effective_max = max_wave,
+                rdna,
+                "host wave lanes"
+            );
+            victory_shader::emit::set_host_max_wave(max_wave);
+            victory_shader::emit::set_host_rdna(rdna);
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())

@@ -31,7 +31,21 @@ if (-not (Test-Path $victory)) { Write-Host "No $victory. Build it first (README
 if (-not (Test-Path $Exe)) { Write-Host "No $Exe."; return }
 # (Other settings left over in this window go; where your files are stays.)
 $paths = 'VICTORY_CONFIG', 'VICTORY_GAME_DIR', 'VICTORY_CACHE_DIR', 'VICTORY_DATA_DIR'
-Get-ChildItem Env:VICTORY_* | Where-Object { $_.Name -notin $paths } | ForEach-Object { Remove-Item "Env:$($_.Name)" }
+$existing = @(Get-ChildItem Env:VICTORY_* | Where-Object { $_.Name -notin $paths } | Sort-Object Name)
+$discarded = @()
+foreach ($entry in $existing) {
+    $name = $entry.Name
+    $old = $entry.Value
+    if (-not $settings.ContainsKey($name)) {
+        $discarded += "$name=$old"
+    } elseif ($settings[$name] -ne $old) {
+        $discarded += "$name=$old (overridden with $($settings[$name]))"
+    }
+    Remove-Item "Env:$name"
+}
+if ($discarded.Count -gt 0) {
+    Write-Warning ("play.ps1 discarded environment settings (use -More @{NAME='VALUE'} to keep them): " + ($discarded -join ', '))
+}
 foreach ($k in $settings.Keys) { Set-Item "Env:$k" $settings[$k] }
 $Exe = (Resolve-Path $Exe).Path
 Push-Location (Join-Path $PSScriptRoot '..')   # victory.toml is looked for here
